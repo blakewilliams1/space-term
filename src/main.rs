@@ -6,10 +6,15 @@ use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
 use crossterm::ExecutableCommand;
-use ratatui::prelude::*;
+use ratatui::Terminal;
+use ratatui::backend::CrosstermBackend;
 use ratatui::widgets::Block;
 
-use ratatui_3d::prelude::*;
+use ratatui_3d::math::{Quat, Vec3};
+use ratatui_3d::{
+    Light, Material, RenderMode, Rgb, Scene, SceneObject, Transform, Viewport3D, Viewport3DState,
+    primitives,
+};
 
 fn main() -> io::Result<()> {
     // Terminal setup
@@ -28,8 +33,8 @@ fn main() -> io::Result<()> {
 
 fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Result<()> {
     // TODO: ADSFASDF does not properly load draco compressed files.
-    let meshes = ratatui_3d::loader::gltf::load_gltf("assets/international_space_station.glb")
-        .expect("Failed to load international_space_station.glb");
+    let meshes = ratatui_3d::loader::gltf::load_gltf("assets/trex.glb")
+        .expect("Failed to load trex.glb");
 
     // Build the scene
     let mut scene = Scene::new();
@@ -105,23 +110,29 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Result<()> 
 
         // Handle input
         if event::poll(Duration::from_millis(16))? {
-            if let Event::Key(key) = event::read()? {
-                if key.kind != KeyEventKind::Press {
-                    continue;
-                }
-                match key.code {
-                    KeyCode::Char('q') | KeyCode::Esc => break,
-                    KeyCode::Char('1') => state.render_mode = RenderMode::HalfBlock,
-                    KeyCode::Char('2') => state.render_mode = RenderMode::Braille,
-                    KeyCode::Char('3') => state.render_mode = RenderMode::Ascii,
-                    KeyCode::Left => state.camera.orbit(-0.1, 0.0),
-                    KeyCode::Right => state.camera.orbit(0.1, 0.0),
-                    KeyCode::Up => state.camera.orbit(0.0, -0.1),
-                    KeyCode::Down => state.camera.orbit(0.0, 0.1),
-                    KeyCode::Char('+') | KeyCode::Char('=') => state.camera.zoom(-0.5),
-                    KeyCode::Char('-') => state.camera.zoom(0.5),
-                    _ => {}
-                }
+            match event::read()? {
+                Event::Key(key) => {
+                    if key.kind != KeyEventKind::Press {
+                        continue;
+                    }
+                    match key.code {
+                        KeyCode::Char('q') | KeyCode::Esc => break,
+                        KeyCode::Char('1') => state.render_mode = RenderMode::HalfBlock,
+                        KeyCode::Char('2') => state.render_mode = RenderMode::Braille,
+                        KeyCode::Char('3') => state.render_mode = RenderMode::Ascii,
+                        KeyCode::Left => state.camera.orbit(-0.1, 0.0),
+                        KeyCode::Right => state.camera.orbit(0.1, 0.0),
+                        KeyCode::Up => state.camera.orbit(0.0, -0.1),
+                        KeyCode::Down => state.camera.orbit(0.0, 0.1),
+                        KeyCode::Char('+') | KeyCode::Char('=') => state.camera.zoom(-0.5),
+                        KeyCode::Char('-') => state.camera.zoom(0.5),
+                        _ => {}
+                    }
+                },
+                Event::Mouse(mouse_event) => {
+                    eprintln!("heard the mouse event: {:?}", mouse_event);
+                },
+                _ => {/* unused input event */}
             }
         }
     }
