@@ -1,5 +1,10 @@
-use std::io;
+mod gltf_parser;
+
+use std::collections::HashMap;
+use std::io::{self};
 use std::time::{Duration, Instant};
+
+use gltf_parser::parse_gltf;
 
 use crossterm::ExecutableCommand;
 use crossterm::event::{
@@ -19,14 +24,36 @@ use ratatui_3d::{
     primitives,
 };
 
+const MODEL_CONFIGS: &str = include_str!("../assets/model_specs.json");
+
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct ModelSpec {
+    scale: f32,
+    ambient_light_intensity: f32,
+    directional_light_intensity: f32,
+}
+
+impl Default for ModelSpec {
+    fn default() -> Self {
+        Self {
+            scale: 10.0,
+            ambient_light_intensity: 2.0,
+            directional_light_intensity: 4.0,
+        }
+    }
+}
+
 fn main() -> io::Result<()> {
+    eprintln!("model configs: {:?}", MODEL_CONFIGS);
     // Terminal setup
     enable_raw_mode()?;
     io::stdout().execute(EnterAlternateScreen)?;
     io::stdout().execute(EnableMouseCapture)?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
 
-    let model_name = "trex.glb";
+    //let model_name = "trex.glb";
+    let model_name = "international_space_station.glb";
     let result = run(&mut terminal, model_name);
 
     // Cleanup
@@ -38,12 +65,8 @@ fn main() -> io::Result<()> {
 }
 
 fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, file_name: &str) -> io::Result<()> {
-    // TODO: ADSFASDF does not properly load draco compressed files.
-    eprintln!("assets/{}", file_name);
-    let model_path = format!("assets/{}", file_name);
-    let meshes = ratatui_3d::loader::gltf::load_gltf(&model_path)
-        .expect("Failed to load model file");
-    let materials = load_gltf_materials(&model_path).expect("Failed to load model materials");
+    // Load meshes and materials for the model
+    let (meshes, materials) = parse_gltf(file_name)?;
 
     if meshes.len() != materials.len() {
         return Err(io::Error::new(
@@ -52,11 +75,17 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, file_name: &str) -
         ));
     }
 
+    // TODO: Load image textures for the model if applicable.
+
+    // Load custom properties for the model
+    let model_spec: ModelSpec = get_model_spec(file_name);
+    eprintln!("parsed the following spec for the model: {:?}", model_spec);
+
     // Build the scene
     let mut scene = Scene::new();
 
     // The model is very small (~0.31 units tall), scale it up
-    let model_scale = 20.0;
+    let model_scale = model_spec.scale;
 
     // Track how many objects belong to the T-Rex so we can rotate them all
     let model_start = scene.objects.len();
@@ -89,11 +118,14 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, file_name: &str) -
     );
 
     // Lights
-    scene.add_light(Light::ambient(Rgb(255, 255, 255), 2.0));
+    scene.add_light(Light::ambient(
+        Rgb(255, 255, 255),
+        model_spec.ambient_light_intensity,
+    ));
     scene.add_light(Light::Directional {
-        direction: Vec3::new(-1.0, -1.0, -1.0),//.normalize(),
+        direction: Vec3::new(-1.0, -1.0, -1.0), //.normalize(),
         color: Rgb(255, 255, 255),
-        intensity: 4.0,
+        intensity: model_spec.directional_light_intensity,
     });
     scene.add_light(Light::Point {
         position: Vec3::new(5.0, 8.0, 5.0),
@@ -175,26 +207,16 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, file_name: &str) -
     Ok(())
 }
 
-fn load_gltf_materials(path: impl AsRef<std::path::Path>) -> Result<Vec<Material>, String> {
-    let gltf = gltf::Gltf::open(path).map_err(|error| error.to_string())?;
+// TODO: asdfasdf try to call this once in main then pass the config into the
+// run method or something similar as the project scales.
+fn get_model_spec(model_name: &str) -> ModelSpec {
+    let all_configs = serde_json::from_str::<HashMap<String, ModelSpec>>(&MODEL_CONFIGS)
+        .unwrap_or_else(|error| {
+            eprintln!("Model config error: {error}");
+            HashMap::new()
+        });
 
-    Ok(gltf
-        .document
-        .meshes()
-        .flat_map(|mesh| mesh.primitives())
-        .map(|primitive| {
-            let [red, green, blue, _] = primitive
-                .material()
-                .pbr_metallic_roughness()
-                .base_color_factor();
-            //eprintln!("red: {:?}, green: {:?}, blue {:?}", red * 255.0, green * 255.0, blue * 255.0);
-            Material::default()
-                .with_color(Rgb(
-                    (red * 255.0).round() as u8,
-                    (green * 255.0).round() as u8,
-                    (blue * 255.0).round() as u8,
-                ))
-                .with_specular(1.0)
-        })
-        .collect())
+    eprintln!("all configs: {:?}", all_configs);
+
+    all_configs.get(model_name).copied().unwrap_or_default()
 }

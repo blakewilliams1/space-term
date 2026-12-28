@@ -4,9 +4,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-#gltf = "1.4.1"
-#draco-gltf = "0.11"
+draco-gltf = { version = "0.11", default-features = false, features = ["write", "draco-decode", "draco-point-cloud-decode"] }
 crossterm = "0.29.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.157"
 gltf = { version = "1.4.1", default-features = false }
 ratatui = "0.30.2"
 # TODO: Add "gpu" feature to this once it hits crates.io and redo render pipeline for it.

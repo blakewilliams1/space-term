@@ -7,9 +7,10 @@ run:
     exec kitten panel \
       --edge=none \
       --layer=bottom \
-      --margin-top=100 \
-      --margin-left=100 \
-      --lines=30 \
+      --margin-top=50 \
+      --margin-left=50 \
+      --lines=25 \
       --columns=60 \
+      -o font_size=8.5 \
       -o background_opacity=0.0 \
       sh -c "exec ./target/debug/space-term 2> '$SPAWN_TTY'"
