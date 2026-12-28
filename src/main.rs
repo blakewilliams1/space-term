@@ -40,8 +40,17 @@ fn main() -> io::Result<()> {
 fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, file_name: &str) -> io::Result<()> {
     // TODO: ADSFASDF does not properly load draco compressed files.
     eprintln!("assets/{}", file_name);
-    let meshes = ratatui_3d::loader::gltf::load_gltf(format!("assets/{}", file_name))
+    let model_path = format!("assets/{}", file_name);
+    let meshes = ratatui_3d::loader::gltf::load_gltf(&model_path)
         .expect("Failed to load model file");
+    let materials = load_gltf_materials(&model_path).expect("Failed to load model materials");
+
+    if meshes.len() != materials.len() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "GLTF mesh and material counts do not match",
+        ));
+    }
 
     // Build the scene
     let mut scene = Scene::new();
@@ -51,10 +60,10 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, file_name: &str) -
 
     // Track how many objects belong to the T-Rex so we can rotate them all
     let model_start = scene.objects.len();
-    for mesh in meshes {
+    for (mesh, material) in meshes.into_iter().zip(materials) {
         scene.add_object(
             SceneObject::new(mesh)
-                .with_material(Material::default().with_color(Rgb(100, 160, 80)))
+                .with_material(material)
                 .with_transform({
                     let mut t = Transform::default();
                     t.scale = Vec3::splat(model_scale);
@@ -80,12 +89,17 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, file_name: &str) -
     );
 
     // Lights
-    scene.add_light(Light::ambient(Rgb(255, 255, 255), 0.2));
-    scene.add_light(Light::directional(
-        Vec3::new(-1.0, -1.0, -1.0),
-        Rgb(255, 255, 255),
-    ));
-    scene.add_light(Light::point(Vec3::new(5.0, 8.0, 5.0), Rgb(255, 220, 180)));
+    scene.add_light(Light::ambient(Rgb(255, 255, 255), 2.0));
+    scene.add_light(Light::Directional {
+        direction: Vec3::new(-1.0, -1.0, -1.0),//.normalize(),
+        color: Rgb(255, 255, 255),
+        intensity: 4.0,
+    });
+    scene.add_light(Light::Point {
+        position: Vec3::new(5.0, 8.0, 5.0),
+        color: Rgb(255, 220, 180),
+        intensity: 4.0,
+    });
 
     // Viewport state — camera positioned to frame the scaled model
     let mut state = Viewport3DState::default();
@@ -159,4 +173,28 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, file_name: &str) -
     }
 
     Ok(())
+}
+
+fn load_gltf_materials(path: impl AsRef<std::path::Path>) -> Result<Vec<Material>, String> {
+    let gltf = gltf::Gltf::open(path).map_err(|error| error.to_string())?;
+
+    Ok(gltf
+        .document
+        .meshes()
+        .flat_map(|mesh| mesh.primitives())
+        .map(|primitive| {
+            let [red, green, blue, _] = primitive
+                .material()
+                .pbr_metallic_roughness()
+                .base_color_factor();
+            //eprintln!("red: {:?}, green: {:?}, blue {:?}", red * 255.0, green * 255.0, blue * 255.0);
+            Material::default()
+                .with_color(Rgb(
+                    (red * 255.0).round() as u8,
+                    (green * 255.0).round() as u8,
+                    (blue * 255.0).round() as u8,
+                ))
+                .with_specular(1.0)
+        })
+        .collect())
 }

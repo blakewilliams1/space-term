@@ -7,6 +7,7 @@ edition = "2024"
 #gltf = "1.4.1"
 #draco-gltf = "0.11"
 crossterm = "0.29.0"
+gltf = { version = "1.4.1", default-features = false }
 ratatui = "0.30.2"
 # TODO: Add "gpu" feature to this once it hits crates.io and redo render pipeline for it.
 ratatui-3d = "0.1"

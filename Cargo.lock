@@ -1480,6 +1480,7 @@ name = "space-term"
 version = "0.1.0"
 dependencies = [
  "crossterm",
+ "gltf",
  "ratatui",
  "ratatui-3d",
 ]
