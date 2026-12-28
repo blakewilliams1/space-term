@@ -1,7 +1,7 @@
 mod gltf_parser;
 
 use std::collections::HashMap;
-use std::io::{self};
+use std::io::{self, Write};
 use std::time::{Duration, Instant};
 
 use gltf_parser::parse_gltf;
@@ -12,7 +12,7 @@ use crossterm::event::{
     MouseEvent, MouseEventKind,
 };
 use crossterm::terminal::{
-    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode,
+    EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode, window_size,
 };
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -23,8 +23,27 @@ use ratatui_3d::{
     Light, Material, RenderMode, Rgb, Scene, SceneObject, Transform, Viewport3D, Viewport3DState,
     primitives,
 };
+use serde::Serialize;
 
+const KITTY_CMD_PREFIX: &str = "\x1bP@kitty-cmd";
+const KITTY_CMD_SUFFIX: &str = "\x1b\\";
+const KITTY_PROTOCOL_VERSION: [u32; 3] = [0, 37, 0];
 const MODEL_CONFIGS: &str = include_str!("../assets/model_specs.json");
+
+#[derive(Serialize)]
+struct KittyRcEnvelope<T: Serialize> {
+    cmd: &'static str,
+    version: [u32; 3],
+    no_response: bool,
+    payload: T,
+}
+
+#[derive(serde::Serialize)]
+struct ResizeOsWindowPayload {
+    action: &'static str,
+    incremental: bool,
+    os_panel: Vec<String>,
+}
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -198,6 +217,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, file_name: &str) -
                 }) => {
                     // Mouse is dragging, so rotate the 3d model in the desired way.
                     eprintln!("heard drag event at ({column}, {row})");
+                   let _result = flush_position(terminal.backend_mut(), 200, 200); //column, row);
                 }
                 _ => { /* unused input event */ }
             }
@@ -219,4 +239,26 @@ fn get_model_spec(model_name: &str) -> ModelSpec {
     eprintln!("all configs: {:?}", all_configs);
 
     all_configs.get(model_name).copied().unwrap_or_default()
+}
+
+// TODO asdfasdf this doesn't work, it just makes the model shrink
+pub fn flush_position(writer: &mut impl Write, pos_x: u16, pos_y: u16) -> io::Result<()> {
+    let envelope = KittyRcEnvelope {
+        cmd: "resize-os-window",
+        version: KITTY_PROTOCOL_VERSION,
+        no_response: true,
+        payload: ResizeOsWindowPayload {
+            action: "os-panel",
+            incremental: true,
+            os_panel: vec![
+                format!("margin-left={}", pos_x),
+                format!("margin-top={}", pos_y),
+            ],
+        },
+    };
+
+    write!(writer, "{KITTY_CMD_PREFIX}")?;
+    serde_json::to_writer(&mut *writer, &envelope).map_err(io::Error::other)?;
+    write!(writer, "{KITTY_CMD_SUFFIX}")?;
+    writer.flush()
 }
