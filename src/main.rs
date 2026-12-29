@@ -20,10 +20,9 @@ use ratatui::layout::Margin;
 use ratatui::style::Style;
 
 use ratatui_3d::math::{Quat, Vec3};
-use ratatui_3d::{
-    Light, Material, Mesh, RenderMode, Rgb, Scene, SceneObject, Transform, Viewport3D,
-    Viewport3DState, primitives,
-};
+use ratatui_3d::render_mode::RenderMode;
+use ratatui_3d::viewport::{Viewport3D, Viewport3DState};
+use ratatui_3d::{Light, Mesh, Rgb, Scene, SceneObject, Transform};
 
 const MODEL_CONFIGS: &str = include_str!("../assets/model_specs.json");
 const ISS_UNSCALED_MAX_EXTENT: f32 = 25.61424;
@@ -102,21 +101,6 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, file_name: &str) -
         );
     }
     let model_end = scene.objects.len();
-
-    // Add a ground plane
-    scene.add_object(
-        SceneObject::new(primitives::plane())
-            .with_material(
-                Material::default()
-                    .with_color(Rgb(60, 120, 60))
-                    .with_specular(0.1),
-            )
-            .with_transform({
-                let mut t = Transform::from_position(Vec3::new(0.0, -3.0, 0.0));
-                t.scale = Vec3::splat(20.0);
-                t
-            }),
-    );
 
     // Lights
     scene.add_light(Light::ambient(
