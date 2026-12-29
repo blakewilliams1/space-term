@@ -16,7 +16,8 @@ use crossterm::terminal::{
 };
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
-use ratatui::widgets::Block;
+use ratatui::layout::Margin;
+use ratatui::style::Style;
 
 use ratatui_3d::math::{Quat, Vec3};
 use ratatui_3d::{
@@ -45,7 +46,6 @@ impl Default for ModelSpec {
 }
 
 fn main() -> io::Result<()> {
-    eprintln!("model configs: {:?}", MODEL_CONFIGS);
     // Terminal setup
     enable_raw_mode()?;
     io::stdout().execute(EnterAlternateScreen)?;
@@ -79,7 +79,6 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, file_name: &str) -
 
     // Load custom properties for the model
     let model_spec: ModelSpec = get_model_spec(file_name);
-    eprintln!("parsed the following spec for the model: {:?}", model_spec);
 
     // Build the scene
     let mut scene = Scene::new();
@@ -156,8 +155,46 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, file_name: &str) -
 
         // Draw
         terminal.draw(|f| {
-            let block = Block::bordered().title(model_name);
-            f.render_stateful_widget(Viewport3D::new(&scene).block(block), f.area(), &mut state);
+            let area = f.area();
+            let viewport_area = area.inner(Margin::new(2, 1));
+            f.render_stateful_widget(Viewport3D::new(&scene), viewport_area, &mut state);
+
+            if area.width > 0 && area.height > 0 {
+                let buf = f.buffer_mut();
+                let right = area.right() - 1;
+                let bottom = area.bottom() - 1;
+                buf[(area.x, area.y)].set_symbol("┼");
+                buf[(right, area.y)].set_symbol("┼");
+                buf[(area.x, bottom)].set_symbol("┼");
+                buf[(right, bottom)].set_symbol("┼");
+
+                if area.width >= 6 {
+                    buf[(area.x + 1, area.y)].set_symbol("─");
+                    buf[(area.x + 2, area.y)].set_symbol("─");
+                    buf[(right - 1, area.y)].set_symbol("─");
+                    buf[(right - 2, area.y)].set_symbol("─");
+                    buf[(area.x + 1, bottom)].set_symbol("─");
+                    buf[(area.x + 2, bottom)].set_symbol("─");
+                    buf[(right - 1, bottom)].set_symbol("─");
+                    buf[(right - 2, bottom)].set_symbol("─");
+                }
+                if area.height >= 3 {
+                    buf[(area.x, area.y + 1)].set_symbol("│");
+                    buf[(right, area.y + 1)].set_symbol("│");
+                    buf[(area.x, bottom - 1)].set_symbol("│");
+                    buf[(right, bottom - 1)].set_symbol("│");
+                }
+
+                let title_width = model_name.chars().count().min(u16::MAX as usize) as u16;
+                if area.width >= title_width.saturating_add(8) {
+                    buf.set_string(
+                        4,
+                        area.y,
+                        model_name,
+                        Style::default(),
+                    );
+                }
+            }
         })?;
 
         // Handle input
@@ -215,8 +252,6 @@ fn get_model_spec(model_name: &str) -> ModelSpec {
             eprintln!("Model config error: {error}");
             HashMap::new()
         });
-
-    eprintln!("all configs: {:?}", all_configs);
 
     all_configs.get(model_name).copied().unwrap_or_default()
 }
