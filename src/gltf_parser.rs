@@ -2,7 +2,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ratatui_3d::{Material, Mesh, Rgb};
+use ratatui_3d::math::{Mat4, Vec3};
+use ratatui_3d::mesh::compute_normals;
+use ratatui_3d::{Material, Mesh, Rgb, Vertex};
 
 struct TempGlbFile(PathBuf);
 
@@ -26,35 +28,126 @@ pub fn parse_gltf(file_name: &str) -> io::Result<(Vec<Mesh>, Vec<Material>)> {
         .as_ref()
         .map_or(model_path.as_path(), TempGlbFile::path);
 
-    let meshes = ratatui_3d::loader::gltf::load_gltf(load_path).expect("Failed to load model file");
-    let materials = load_gltf_materials(load_path).expect("Failed to load model materials");
+    let (meshes, materials) = load_gltf_scene(load_path)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     drop(decompressed_glb);
 
     Ok((meshes, materials))
 }
 
-fn load_gltf_materials(path: impl AsRef<std::path::Path>) -> Result<Vec<Material>, String> {
-    let gltf = gltf::Gltf::open(path).map_err(|error| error.to_string())?;
+fn load_gltf_scene(path: impl AsRef<Path>) -> Result<(Vec<Mesh>, Vec<Material>), String> {
+    let (document, buffers, _) = gltf::import(path).map_err(|error| error.to_string())?;
+    let scene = document
+        .default_scene()
+        .or_else(|| document.scenes().next())
+        .ok_or_else(|| "GLTF document contains no scene".to_string())?;
 
-    Ok(gltf
-        .document
-        .meshes()
-        .flat_map(|mesh| mesh.primitives())
-        .map(|primitive| {
-            let [red, green, blue, _] = primitive
-                .material()
-                .pbr_metallic_roughness()
-                .base_color_factor();
-            //eprintln!("red: {:?}, green: {:?}, blue {:?}", red * 255.0, green * 255.0, blue * 255.0);
-            Material::default()
-                .with_color(Rgb(
-                    (red * 255.0).round() as u8,
-                    (green * 255.0).round() as u8,
-                    (blue * 255.0).round() as u8,
-                ))
-                .with_specular(1.0)
-        })
-        .collect())
+    let mut meshes = Vec::new();
+    let mut materials = Vec::new();
+    let mut bounds = None;
+
+    for node in scene.nodes() {
+        load_scene_node(
+            node,
+            Mat4::IDENTITY,
+            &buffers,
+            &mut meshes,
+            &mut materials,
+            &mut bounds,
+        )?;
+    }
+
+    let (min, max) = bounds.ok_or_else(|| "GLTF scene contains no mesh vertices".to_string())?;
+    let center = (min + max) * 0.5;
+    for mesh in &mut meshes {
+        for vertex in &mut mesh.vertices {
+            vertex.position -= center;
+        }
+    }
+
+    Ok((meshes, materials))
+}
+
+fn load_scene_node(
+    node: gltf::Node<'_>,
+    parent_transform: Mat4,
+    buffers: &[gltf::buffer::Data],
+    meshes: &mut Vec<Mesh>,
+    materials: &mut Vec<Material>,
+    bounds: &mut Option<(Vec3, Vec3)>,
+) -> Result<(), String> {
+    let node_transform = Mat4::from_cols_array_2d(&node.transform().matrix());
+    let world_transform = parent_transform * node_transform;
+    let normal_transform = world_transform.inverse().transpose();
+
+    if let Some(gltf_mesh) = node.mesh() {
+        for primitive in gltf_mesh.primitives() {
+            let reader = primitive.reader(|buffer| Some(&buffers[buffer.index()]));
+            let positions = reader
+                .read_positions()
+                .ok_or_else(|| "Primitive missing positions".to_string())?;
+            let normals = reader.read_normals().map(|iter| iter.collect::<Vec<_>>());
+            let tex_coords = reader
+                .read_tex_coords(0)
+                .map(|iter| iter.into_f32().collect::<Vec<_>>());
+            let indices: Vec<u32> = reader
+                .read_indices()
+                .map(|iter| iter.into_u32().collect())
+                .unwrap_or_else(|| (0..positions.len() as u32).collect());
+
+            let mut vertices = Vec::with_capacity(positions.len());
+            for (index, position) in positions.enumerate() {
+                let position = world_transform.transform_point3(Vec3::from_array(position));
+                let normal = normals
+                    .as_ref()
+                    .and_then(|normals| normals.get(index))
+                    .map(|normal| {
+                        normal_transform
+                            .transform_vector3(Vec3::from_array(*normal))
+                            .normalize_or_zero()
+                    })
+                    .unwrap_or(Vec3::ZERO);
+                let mut vertex = Vertex::new(position, normal);
+                if let Some(uv) = tex_coords.as_ref().and_then(|coords| coords.get(index)) {
+                    vertex = vertex.with_uv(uv[0], uv[1]);
+                }
+
+                *bounds = Some(match *bounds {
+                    Some((min, max)) => (min.min(position), max.max(position)),
+                    None => (position, position),
+                });
+                vertices.push(vertex);
+            }
+
+            if normals.is_none() {
+                compute_normals(&mut vertices, &indices);
+            }
+
+            meshes.push(Mesh::new(vertices, indices));
+            materials.push(material_for_primitive(&primitive));
+        }
+    }
+
+    for child in node.children() {
+        load_scene_node(child, world_transform, buffers, meshes, materials, bounds)?;
+    }
+
+    Ok(())
+}
+
+fn material_for_primitive(primitive: &gltf::Primitive<'_>) -> Material {
+    let [red, green, blue, _] = primitive
+        .material()
+        .pbr_metallic_roughness()
+        .base_color_factor();
+
+    Material::default()
+        .with_color(Rgb(
+            (red * 255.0).round() as u8,
+            (green * 255.0).round() as u8,
+            (blue * 255.0).round() as u8,
+        ))
+        .with_specular(1.0)
 }
 
 fn decompress_draco_if_needed(path: &Path) -> io::Result<Option<TempGlbFile>> {

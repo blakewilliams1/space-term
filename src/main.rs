@@ -21,16 +21,18 @@ use ratatui::style::Style;
 
 use ratatui_3d::math::{Quat, Vec3};
 use ratatui_3d::{
-    Light, Material, RenderMode, Rgb, Scene, SceneObject, Transform, Viewport3D, Viewport3DState,
-    primitives,
+    Light, Material, Mesh, RenderMode, Rgb, Scene, SceneObject, Transform, Viewport3D,
+    Viewport3DState, primitives,
 };
 
 const MODEL_CONFIGS: &str = include_str!("../assets/model_specs.json");
+const ISS_UNSCALED_MAX_EXTENT: f32 = 25.61424;
+const ISS_CALIBRATED_SCALE: f32 = 0.4;
+const TARGET_MODEL_MAX_EXTENT: f32 = ISS_UNSCALED_MAX_EXTENT * ISS_CALIBRATED_SCALE;
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 struct ModelSpec {
-    scale: f32,
     ambient_light_intensity: f32,
     directional_light_intensity: f32,
 }
@@ -38,7 +40,6 @@ struct ModelSpec {
 impl Default for ModelSpec {
     fn default() -> Self {
         Self {
-            scale: 10.0,
             ambient_light_intensity: 2.0,
             directional_light_intensity: 4.0,
         }
@@ -83,10 +84,11 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, file_name: &str) -
     // Build the scene
     let mut scene = Scene::new();
 
-    // The model is very small (~0.31 units tall), scale it up
-    let model_scale = model_spec.scale;
+    // The loader applies glTF node transforms and centers the model at the origin.
+    let model_scale = calculate_viewable_scale(&meshes)?;
+    eprintln!("calculated scale: {:?}", model_scale);
 
-    // Track how many objects belong to the T-Rex so we can rotate them all
+    // Track the loaded model meshes so they can be rotated together.
     let model_start = scene.objects.len();
     for (mesh, material) in meshes.into_iter().zip(materials) {
         scene.add_object(
@@ -132,11 +134,11 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, file_name: &str) -
         intensity: 4.0,
     });
 
-    // Viewport state — camera positioned to frame the scaled model
+    // Viewport state — the centered model's pivot is the origin.
     let mut state = Viewport3DState::default();
     state.render_mode = RenderMode::Braille;
     state.camera.position = Vec3::new(5.0, 4.0, 8.0);
-    state.camera.target = Vec3::new(0.0, 1.0, 0.0);
+    state.camera.target = Vec3::ZERO;
 
     let start = Instant::now();
     let model_name = file_name.split('.').next().unwrap_or("");
@@ -144,12 +146,12 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, file_name: &str) -
     loop {
         let elapsed = start.elapsed().as_secs_f32();
 
-        // Rotate all T-Rex meshes together (preserve scale)
-        // Base rotation: -90° on X to stand the model upright (it's modeled along Z)
-        let base = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
-        let spin = Quat::from_rotation_y(elapsed * 0.6);
+        // Spin the centered model without the previous hard-coded 90° X rotation.
+        // let base = Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2);
+        let spin = Quat::from_rotation_y(elapsed * 0.15);
         for obj in &mut scene.objects[model_start..model_end] {
-            obj.transform.rotation = spin * base;
+            // obj.transform.rotation = spin * base;
+            obj.transform.rotation = spin;
             obj.transform.scale = Vec3::splat(model_scale);
         }
 
@@ -187,12 +189,7 @@ fn run(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>, file_name: &str) -
 
                 let title_width = model_name.chars().count().min(u16::MAX as usize) as u16;
                 if area.width >= title_width.saturating_add(8) {
-                    buf.set_string(
-                        4,
-                        area.y,
-                        model_name,
-                        Style::default(),
-                    );
+                    buf.set_string(4, area.y, model_name, Style::default());
                 }
             }
         })?;
@@ -254,4 +251,31 @@ fn get_model_spec(model_name: &str) -> ModelSpec {
         });
 
     all_configs.get(model_name).copied().unwrap_or_default()
+}
+
+fn calculate_viewable_scale(meshes: &[Mesh]) -> io::Result<f32> {
+    let mut bounds: Option<(Vec3, Vec3)> = None;
+    for vertex in meshes.iter().flat_map(|mesh| &mesh.vertices) {
+        bounds = Some(match bounds {
+            Some((min, max)) => (min.min(vertex.position), max.max(vertex.position)),
+            None => (vertex.position, vertex.position),
+        });
+    }
+
+    let Some((min, max)) = bounds else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Cannot calculate scale for a model with no vertices",
+        ));
+    };
+
+    let max_extent = (max - min).max_element();
+    if !max_extent.is_finite() || max_extent <= 0.0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "Cannot calculate scale for a model with invalid or zero-size bounds",
+        ));
+    }
+
+    Ok(TARGET_MODEL_MAX_EXTENT / max_extent)
 }
